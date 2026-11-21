@@ -11,7 +11,7 @@
      validado contra os resultados reais.
    Só vai à internet quando tocas em ↻. Tudo fica no telemóvel («vi_…»).
    ===================================================================== */
-const APP_VER = '1.2.3';
+const APP_VER = '1.2.4';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -215,7 +215,7 @@ async function refresh() {
       setUpd(big ? `A pôr a época em dia: ${i + 1}/${want.length} dias…` : `A buscar ${d.slice(6)}/${d.slice(4, 6)}…`);
       let df = 0;
       for (const tour of ['atp', 'wta']) { try { got += await fetchDay(tour, d); } catch (e) { fails++; df++; } }
-      if (d < ymdAdd(T, -3) && !df) DB.days[d] = 1;          // só fica «feito» se as duas vieram bem
+      if (d < ymdAdd(T, -3) && !df && !stuckBetween(d, d)) DB.days[d] = 1;          // só fica «feito» se as duas vieram bem
       if (i >= 2 && !got && fails >= 2 * (i + 1)) break;      // sem ligação: não insistir 300 vezes
       if (big && i % 10 === 9) { saveDB(); await new Promise(r => setTimeout(r, 150)); }
     }
@@ -500,6 +500,21 @@ function outcome(b, m) {
   if (b.mk === 'ns') { const full = m.sets.length === (m.bo === 5 ? 5 : 3); return (b.sel === 'o') === full ? 'won' : 'lost'; }
   return null;
 }
+
+/* ===== robustez: nenhuma aposta fica presa para sempre =====
+   jogo acabado mas impossível de conferir (falta um dado da ESPN, mercado sem regra) → anula ao fim de 5 dias;
+   jogo que nunca chegou a «acabado» → anula ao fim de 10 dias (a aposta volta para a banca) */
+outcome = (function (prev) { return function (b, g) {
+  const r = prev(b, g); if (r != null || !g || !g.d) return r;
+  const age = Date.now() - Date.parse(g.d);
+  if (g.s === 'post' && age > 5 * 864e5) return 'void';
+  if (g.s !== 'post' && age > 10 * 864e5) return 'void';
+  return r;
+}; })(outcome);
+/* um dia (ou bloco de dias) só fica «feito» quando todos os jogos dele já acabaram — senão volta a ser pedido à ESPN
+   (até 30 dias para trás), para um resultado que veio atrasado não deixar jogos e apostas pendurados */
+const stuckBetween = (a, b) => { const t0 = Date.parse(a.slice(0, 4) + '-' + a.slice(4, 6) + '-' + a.slice(6, 8) + 'T00:00:00Z') - 12 * 3600e3, t1 = Date.parse(b.slice(0, 4) + '-' + b.slice(4, 6) + '-' + b.slice(6, 8) + 'T23:59:59Z') + 12 * 3600e3, now = Date.now();
+  return Object.values(DB.m).some(g => { const t = Date.parse(g.d); return t >= t0 && t <= t1 && t < now - 6 * 3600e3 && t > now - 30 * 864e5 && g.s !== 'post' && g.s !== 'off'; }); };
 const mOf = id => DB.m[id] || (MAN[id] && MAN[id].m) || null;
 function settleMulti(b) {
   let eff = 1, pend = false, lost = false;
