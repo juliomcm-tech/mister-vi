@@ -11,7 +11,7 @@
      validado contra os resultados reais.
    Só vai à internet quando tocas em ↻. Tudo fica no telemóvel («vi_…»).
    ===================================================================== */
-const APP_VER = '1.2.2';
+const APP_VER = '1.2.3';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -165,6 +165,7 @@ function ingestEvent(ev, tour) {
       const C = c.competitors || []; if (C.length !== 2) return;
       const who = x => { const a = x.athlete || (x.roster && x.roster.athletes && x.roster.athletes.length === 1 ? x.roster.athletes[0] : null) || {}; return { n: a.displayName || a.fullName || a.shortName || '', ioc: (a.flag && (a.flag.alt || a.flag.abbreviation)) || (a.country && a.country.abbreviation) || '', rk: Number((x.curatedRank && x.curatedRank.current) || x.rank || 0) || 0, hs: (a.headshot && a.headshot.href) || '', fl: (a.flag && a.flag.href) || '' }; };
       const A = who(C[0]), B = who(C[1]); if (!A.n || !B.n || /\//.test(A.n + B.n)) return;
+      if (isPh(A.n) || isPh(B.n)) { const pid = tour + String(c.id); if (DB.m[pid] && phM(DB.m[pid])) delete DB.m[pid]; return; }
       const st = (c.status && c.status.type) || {}, desc = String(st.description || '') + ' ' + String(st.name || '') + ' ' + String(st.detail || '');
       const off = /walkover|w\/o|cancel|postpon/i.test(desc), ret = /retire|ret\.|abandon|default/i.test(desc);
       const s = off ? 'off' : (st.completed || st.state === 'post') ? 'post' : st.state === 'in' ? 'in' : 'pre';
@@ -189,6 +190,16 @@ function ingestEvent(ev, tour) {
 }
 async function fetchDay(tour, d) { const j = await getJSON(`${ESPN}/${tour}/scoreboard?dates=${d}`); let n = 0; (j.events || []).forEach(ev => { n += ingestEvent(ev, tour); }); return n; }
 let BUSY = false;
+const isPh = n => !n || /^(tbd|tba|bye|qualifiers?|q|ll|lucky loser|winner|vencedor|to be (determined|announced))\b/i.test(String(n).trim()) || /^q$/i.test(String(n).trim());
+const phM = m => !m || !m.a || !m.b || isPh(m.a.n) || isPh(m.b.n);
+/* limpa jogos «TBD vs TBD» já guardados (só esses: quando se souber quem joga, a ESPN volta a mandá-los com os nomes) */
+function purgePh() {
+  let n = 0;
+  Object.keys(DB.m).forEach(id => { if (phM(DB.m[id])) { delete DB.m[id]; if (typeof PREDS !== 'undefined') delete PREDS[id]; n++; } });
+  try { const F = LS.get('boss', null); if (F && F.legs) { let ch = 0; Object.keys(F.legs).forEach(k => { const l = F.legs[k]; if (l.st === 'open' && (!DB.m[l.g] || /\bTBD\b/i.test(l.gl + ' ' + l.lb))) { delete F.legs[k]; ch++; } }); if (ch) LS.set('boss', F); } } catch (e) {}
+  if (n) { saveDB(); if (typeof PREDS !== 'undefined') LS.set('preds', PREDS); }
+  return n;
+}
 async function refresh() {
   if (BUSY || !SEED) return; BUSY = true;
   const btn = $('#btnRefresh'); btn.classList.add('spin');
@@ -211,7 +222,7 @@ async function refresh() {
     DB.days.__from = DB.days.__from || start;
     saveDB();
     const nu = applyResults();
-    snapshotPreds(); snapshotSlips();
+    purgePh(); snapshotPreds(); snapshotSlips();
     const sett = settleAll(); const pil = pilotRun(); bossFeed();
     LS.set('last', Date.now());
     toast(fails && !got ? 'Sem ligação à ESPN. Experimenta «Testar ligação» no Mais.' : `✓ ${got} jogos lidos${nu ? ` · ${nu} resultados no Elo` : ''}${sett ? ` · ${sett} apostas fechadas` : ''}${pil ? ` · o Vi sozinho apostou em ${pil}` : ''}`, 4200);
@@ -425,7 +436,7 @@ const SAFE_LEG = 0.85, SAFE_SLIP = 0.70;
 const estOdd = p => r2(Math.max(1.01, 1 / (Math.min(0.97, p) * 1.06)));
 function safeCands(day) {
   const now = Date.now(), out = [];
-  Object.values(DB.m).filter(m => m.s === 'pre' && m.ed === day && new Date(m.d).getTime() > now + 10 * 60e3).forEach(m => {
+  Object.values(DB.m).filter(m => m.s === 'pre' && m.ed === day && !phM(m) && new Date(m.d).getTime() > now + 10 * 60e3).forEach(m => {
     const P = predict(m), opts = [];
     opts.push({ mk: 'ml', sel: P.fav, line: null, p: P.conf });
     // linhas que a Betano costuma ter: total até 6 jogos abaixo do esperado; handicap do azarão até +6,5
@@ -563,6 +574,7 @@ function bossPool(g, opts) {
 }
 function bossFeed() {
   try {
+    purgePh();
     const F = LS.get('boss', null) || { v: 1, legs: {} }, now = Date.now();
     const gameOf = id => mOf(id), segOf = g => ({ lg: String(g.t).toUpperCase(), cat: SURF_NAME[g.sf] || '', ev: g.ev || '' }), glOf = g => mLabel(g);
     BPOOL = []; [today(), ymdAdd(today(), 1)].forEach(d => { try { safeCands(d); } catch (e) {} }); const pool = BPOOL; BPOOL = null;
@@ -572,7 +584,7 @@ function bossFeed() {
     pool.forEach(x => {
       const id = x.g.id + '|' + x.mk + '|' + x.sel + '|' + x.line + (x.val != null ? '|v' : ''), L = F.legs[id];
       const rec = { id, g: x.g.id, gl: glOf(x.g), d: x.g.d, mk: x.mk, mkn: mkName(x.mk), sel: x.sel, line: x.line, lb: selLabel(x.g, x.mk, x.sel, x.line), p: Math.round(x.p * 1000) / 1000, odd: x.odd ? r2(x.odd) : null, est: !!x.est, val: x.val != null ? x.val : null, seg: segOf(x.g), st: 'open', t: now };
-      if (!L) F.legs[id] = rec; else if (L.st === 'open' && new Date(L.d).getTime() > now) Object.assign(L, { p: rec.p, odd: rec.odd, est: rec.est, val: rec.val, t: now });
+      if (!L) F.legs[id] = rec; else if (L.st === 'open' && new Date(L.d).getTime() > now) Object.assign(L, { gl: rec.gl, lb: rec.lb, d: rec.d, p: rec.p, odd: rec.odd, est: rec.est, val: rec.val, t: now });
     });
     Object.values(F.legs).forEach(l => { if (l.st !== 'open') return; const g = gameOf(l.g); if (!g) return; let r = null; try { r = outcome(l, g); } catch (e) {} if (r) { l.st = r; l.tset = now; } });
     const ks = Object.keys(F.legs); if (ks.length > 900) ks.sort((a, b) => F.legs[a].t - F.legs[b].t).slice(0, ks.length - 900).forEach(k => delete F.legs[k]);
