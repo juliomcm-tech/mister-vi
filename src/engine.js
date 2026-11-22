@@ -11,7 +11,7 @@
      validado contra os resultados reais.
    Só vai à internet quando tocas em ↻. Tudo fica no telemóvel («vi_…»).
    ===================================================================== */
-const APP_VER = '1.2.4';
+const APP_VER = '1.3.0';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -155,6 +155,15 @@ function surfOf(evName, iso) {
   if ((m === 6 && dd >= 8) || (m === 7 && dd <= 13)) return 'g';
   return 'h';
 }
+/* ---------- FILTRO «A BETANO TEM?» ----------
+   A ESPN traz torneios que a Betano Portugal não oferece (o SRIJ só autoriza ATP, WTA, WTA 125, Challenger, Taça Davis,
+   BJK Cup e exibições; qualificações por confirmar). Cada torneio pode ser escondido com um toque: deixa de aparecer nas
+   listas, no boletim seguro, no Vi sozinho e no que o Vi manda ao Boss. Os resultados continuam a contar para o Elo. */
+let HIDE = LS.get('hide', {});
+const evKey = m => (m.t || '') + '|' + String(m.ev || '').toLowerCase().replace(/\b(19|20)\d\d\b/g, '').replace(/\s+/g, ' ').trim();
+const isQ = m => /qualif|^q\s?\d|^q-?r/i.test(String(m.rd || ''));
+const vis = m => !!m && !HIDE[evKey(m)] && !(isQ(m) && !CFG.showQ);
+function hideEv(k, on) { if (on) HIDE[k] = Date.now(); else delete HIDE[k]; LS.set('hide', HIDE); }
 function ingestEvent(ev, tour) {
   let n = 0;
   const evName = ev.name || ev.shortName || 'Torneio';
@@ -196,7 +205,7 @@ const phM = m => !m || !m.a || !m.b || isPh(m.a.n) || isPh(m.b.n);
 function purgePh() {
   let n = 0;
   Object.keys(DB.m).forEach(id => { if (phM(DB.m[id])) { delete DB.m[id]; if (typeof PREDS !== 'undefined') delete PREDS[id]; n++; } });
-  try { const F = LS.get('boss', null); if (F && F.legs) { let ch = 0; Object.keys(F.legs).forEach(k => { const l = F.legs[k]; if (l.st === 'open' && (!DB.m[l.g] || /\bTBD\b/i.test(l.gl + ' ' + l.lb))) { delete F.legs[k]; ch++; } }); if (ch) LS.set('boss', F); } } catch (e) {}
+  try { const F = LS.get('boss', null); if (F && F.legs) { let ch = 0; Object.keys(F.legs).forEach(k => { const l = F.legs[k]; if (l.st === 'open' && (!DB.m[l.g] || !vis(DB.m[l.g]) || /\bTBD\b/i.test(l.gl + ' ' + l.lb))) { delete F.legs[k]; ch++; } }); if (ch) LS.set('boss', F); } } catch (e) {}
   if (n) { saveDB(); if (typeof PREDS !== 'undefined') LS.set('preds', PREDS); }
   return n;
 }
@@ -436,7 +445,7 @@ const SAFE_LEG = 0.85, SAFE_SLIP = 0.70;
 const estOdd = p => r2(Math.max(1.01, 1 / (Math.min(0.97, p) * 1.06)));
 function safeCands(day) {
   const now = Date.now(), out = [];
-  Object.values(DB.m).filter(m => m.s === 'pre' && m.ed === day && !phM(m) && new Date(m.d).getTime() > now + 10 * 60e3).forEach(m => {
+  Object.values(DB.m).filter(m => m.s === 'pre' && m.ed === day && !phM(m) && vis(m) && new Date(m.d).getTime() > now + 10 * 60e3).forEach(m => {
     const P = predict(m), opts = [];
     opts.push({ mk: 'ml', sel: P.fav, line: null, p: P.conf });
     // linhas que a Betano costuma ter: total até 6 jogos abaixo do esperado; handicap do azarão até +6,5
@@ -545,7 +554,7 @@ function pilotRun() {
   if (!CFG.piOn) return 0;
   const now = Date.now(); let n = 0;
   const done = new Set(BETS.filter(b => b.acc === 'pi' && b.mk !== 'multi').map(b => b.g));
-  Object.values(DB.m).filter(g => m0(g) && g.s === 'pre' && !done.has(g.id) && g.o && g.o.a > 1 && g.o.b > 1).sort((x, y) => x.d < y.d ? -1 : 1).forEach(g => {
+  Object.values(DB.m).filter(g => m0(g) && vis(g) && g.s === 'pre' && !done.has(g.id) && g.o && g.o.a > 1 && g.o.b > 1).sort((x, y) => x.d < y.d ? -1 : 1).forEach(g => {
     const t0 = new Date(g.d).getTime(); if (t0 < now + 5 * 60e3 || t0 > now + 36 * 3600e3) return;
     const P = predict(g), ph = P.pElo, sel = ph >= 0.5 ? 'a' : 'b', odd = sel === 'a' ? g.o.a : g.o.b;
     const nva = (1 / g.o.a) / (1 / g.o.a + 1 / g.o.b);
@@ -593,7 +602,7 @@ function bossFeed() {
     const F = LS.get('boss', null) || { v: 1, legs: {} }, now = Date.now();
     const gameOf = id => mOf(id), segOf = g => ({ lg: String(g.t).toUpperCase(), cat: SURF_NAME[g.sf] || '', ev: g.ev || '' }), glOf = g => mLabel(g);
     BPOOL = []; [today(), ymdAdd(today(), 1)].forEach(d => { try { safeCands(d); } catch (e) {} }); const pool = BPOOL; BPOOL = null;
-    Object.values(DB.m).filter(g => g && g.s === 'pre' && new Date(g.d).getTime() > now && new Date(g.d).getTime() < now + 36 * 3600e3).forEach(g => {
+    Object.values(DB.m).filter(g => g && vis(g) && g.s === 'pre' && new Date(g.d).getTime() > now && new Date(g.d).getTime() < now + 36 * 3600e3).forEach(g => {
       try { const v = predict(g).value; if (v) pool.push({ g, mk: v.mk, sel: v.sel, line: v.line == null ? null : v.line, p: v.p, odd: v.odd, est: false, val: r2(v.ev) }); } catch (e) {}
     });
     pool.forEach(x => {

@@ -63,7 +63,7 @@ await pg.fill('#oA', '1,80'); await pg.fill('#oB', '2,05'); await pg.click('text
 await pg.click('text=Apostar neste jogo'); await pg.waitForTimeout(200); await pg.fill('#bStake', '2'); await pg.dispatchEvent('#bOdd', 'input'); await pg.screenshot({ path: OUT + '/4-aposta.png' });
 await pg.click('#bGo'); await pg.waitForTimeout(200); await pg.click('text=Fechar');
 // boletim seguro
-await pg.evaluate(() => { DAY = 1; go('jogos'); }); await pg.waitForTimeout(200);
+await pg.evaluate(() => { try { closeSheet(); } catch (e) {} DAY = 1; go('jogos'); window.scrollTo(0, 0); }); await pg.waitForTimeout(200);
 const ss = await pg.evaluate(() => ({ n: SS.C.length, legs: SS.C.slice(0, 5).map(c => c.lb + ' ' + pct(c.p)) })); console.log('boletim:', JSON.stringify(ss));
 if (ss.n) { await pg.evaluate(() => window.scrollTo(0, 0)); await pg.click('text=Registar múltipla'); await pg.waitForTimeout(300); const tmsg = await pg.evaluate(() => document.querySelector('#toast').textContent); console.log('sem odds reais →', tmsg); const ods = await pg.$$('.leg input.od'); for (const o of ods) { await o.fill('1,18'); await o.dispatchEvent('input'); } await pg.fill('#ssStake', '1'); await pg.click('text=Registar múltipla'); await pg.waitForTimeout(200); await pg.click('text=Fechar'); }
 // analisar manual
@@ -80,5 +80,36 @@ await pg.click('#nav button[data-v=mais]'); await pg.waitForTimeout(150); await 
 await pg.evaluate(() => openRank()); await pg.waitForTimeout(200); await pg.screenshot({ path: OUT + '/9-rank.png' });
 await pg.evaluate(() => { closeSheet(); openStats(); }); await pg.waitForTimeout(200); await pg.screenshot({ path: OUT + '/10-stats.png' });
 console.log('boss-feed', JSON.stringify(await pg.evaluate(() => { const F = LS.get('boss', null); if (!F) return null; const L = Object.values(F.legs); const st = {}; L.forEach(l => st[l.st] = (st[l.st] || 0) + 1); return { app: F.app, n: L.length, st, ex: L.slice(0, 2).map(l => l.lb + ' ' + l.p + ' ' + l.mkn + ' ' + JSON.stringify(l.seg)) }; })));
+console.log('filtro', JSON.stringify(await pg.evaluate(() => {
+  const src = Object.values(DB.m).filter(m => m.s === 'post').slice(-6); const dd = new Date(Date.now() + 26 * 3600e3);
+  src.forEach((m0, i) => { const m = JSON.parse(JSON.stringify(m0)); m.id = 'tst' + i; m.s = 'pre'; m.w = null; m.sets = []; m.d = new Date(dd.getTime() + i * 3600e3).toISOString(); m.ed = ymdOf(new Date(m.d)); m.ev = i < 3 ? 'Torneio Teste 2026' : 'Outro Open'; m.rd = 'Round 1'; DB.m[m.id] = m; });
+  const T = Object.values(DB.m).filter(m => m.s === 'pre'); const ev0 = T[0] || Object.values(DB.m).sort((a, b) => a.d < b.d ? 1 : -1)[0]; if (!T.length) return { semPre: Object.keys(DB.m).length, estados: [...new Set(Object.values(DB.m).map(m => m.s))] }; const k = evKey(ev0);
+  const day = ev0.ed; const nAll = Object.values(DB.m).filter(m => m.ed === day && m.s === 'pre').length;
+  const legsAntes = Object.values(LS.get('boss', { legs: {} }).legs).filter(l => l.st === 'open' && DB.m[l.g] && evKey(DB.m[l.g]) === k).length;
+  hideEv(k, true); bossFeed();
+  const r = { torneio: k, jogosDia: nAll, visiveis: Object.values(DB.m).filter(m => m.ed === day && m.s === 'pre' && vis(m)).length,
+    noSeguro: safeCands(day).filter(c => evKey(c.m) === k).length, legsAntes,
+    legsDepois: Object.values(LS.get('boss', { legs: {} }).legs).filter(l => l.st === 'open' && DB.m[l.g] && evKey(DB.m[l.g]) === k).length };
+  // qualificação escondida por omissão
+  const q = Object.values(DB.m).find(m => m.s === 'pre' && evKey(m) !== k); const rd0 = q.rd; q.rd = 'Qualifying 1st Round'; r.qEscondida = !vis(q); CFG.showQ = true; r.qMostrar = vis(q); CFG.showQ = false; q.rd = rd0;
+  try { closeSheet(); } catch (e) {} DAY = 1; go('jogos'); window.scrollTo(0, 0); r.painel = document.body.innerText.includes('a Betano não tem');
+  hideEv(k, false); r.voltou = vis(ev0);
+  hideEv(k, true); render();
+  return r;
+})));
+await pg.waitForTimeout(300); await pg.screenshot({ path: '/tmp/vi-filtro.png' });
+await pg.evaluate(() => { Object.keys(HIDE).forEach(k => hideEv(k, false)); Object.keys(DB.m).filter(k => /^tst/.test(k)).forEach(k => delete DB.m[k]); });
+
+console.log('robustez', JSON.stringify(await pg.evaluate(() => {
+  const ago = d => new Date(Date.now() - d * 864e5).toISOString();
+  const r = {};
+  r.mercadoDesconhecido5d = outcome({ mk: 'zzz', sel: 'x' }, { d: ago(6), s: 'post', hs: 1, as: 0, w: 'A', m: 'DEC', A: {}, B: {}, sets: [], ev: 'x' });
+  r.mercadoDesconhecido1d = outcome({ mk: 'zzz', sel: 'x' }, { d: ago(1), s: 'post', hs: 1, as: 0, w: 'A', m: 'DEC', A: {}, B: {}, sets: [], ev: 'x' });
+  r.nuncaAcabou11d = outcome({ mk: 'ml', sel: 'h' }, { d: ago(11), s: 'in', ev: 'x', A: {}, B: {} });
+  r.nuncaAcabou2d = outcome({ mk: 'ml', sel: 'h' }, { d: ago(2), s: 'in', ev: 'x', A: {}, B: {} });
+  const k = '__t', D = new Date(Date.now() - 3 * 864e5); DB.m[k] = { id: k, d: D.toISOString(), s: 'in', a: { n: 'x' }, b: { n: 'y' }, A: { n: 'x' }, B: { n: 'y' } };
+  const ymd = D.toISOString().slice(0, 10).replace(/-/g, ''); r.diaPresoDetetado = stuckBetween(ymd, ymd); delete DB.m[k]; r.diaLimpo = stuckBetween(ymd, ymd);
+  return r;
+})));
 console.log('erros JS:', errs.length ? errs : 'nenhum');
 await b.close(); srv.close();

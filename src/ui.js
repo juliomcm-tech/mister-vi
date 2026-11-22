@@ -14,6 +14,7 @@ const ICP = {
   star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
   robot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4.5V8M9 13h.01M15 13h.01M9 16h6"/><circle cx="12" cy="3.5" r="1"/>',
   racket: '<ellipse cx="14.5" cy="9.5" rx="5.5" ry="6.5" transform="rotate(35 14.5 9.5)"/><path d="M10.5 14l-6 6M11 8.5l7 3.5M12.5 6l3 8"/>',
+  filter: '<path d="M3 5h18l-7 8v6l-4-2v-4z"/>',
   shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   gem: '<path d="M6 4h12l3 5-9 11L3 9zM3 9h18"/>',
   chart: '<path d="M4 20V11M10 20V5M16 20v-7M2 20h20"/>',
@@ -69,7 +70,21 @@ function render() {
   v.innerHTML = VIEW === 'inicio' ? viewInicio() : VIEW === 'jogos' ? viewJogos() : VIEW === 'analisar' ? viewAnalisar() : VIEW === 'contas' ? viewContas() : viewMais();
   if (VIEW === 'jogos') ssSum();
 }
-const dayM = off => { const d = ymdAdd(today(), off); return Object.values(DB.m).filter(m => m.ed === d && (TOUR === 'all' || m.t === TOUR)).sort((a, b) => a.d < b.d ? -1 : 1); };
+const dayAll = off => { const d = ymdAdd(today(), off); return Object.values(DB.m).filter(m => m.ed === d && (TOUR === 'all' || m.t === TOUR)).sort((a, b) => a.d < b.d ? -1 : 1); };
+const dayM = off => dayAll(off).filter(vis);
+/* torneios do dia: um toque para dizer «a Betano não tem isto» (e outro para voltar a mostrar) */
+let TFK = [];
+function tgEv(i) { const k = TFK[i]; if (!k) return; hideEv(k, !HIDE[k]); try { bossFeed(); } catch (e) {} render(); }
+function tgQ() { CFG.showQ = !CFG.showQ; LS.set('cfg', CFG); try { bossFeed(); } catch (e) {} render(); }
+function tourFilter(off) {
+  const A = dayAll(off); if (!A.length) return '';
+  const by = {}; A.forEach(m => { if (isQ(m) && !CFG.showQ) return; const k = evKey(m); (by[k] = by[k] || { m, n: 0 }).n++; });
+  TFK = Object.keys(by);
+  const nq = A.filter(m => isQ(m)).length, hid = TFK.filter(k => HIDE[k]).length;
+  return `<div class="gl" style="padding:10px 12px"><div class="small muted" style="margin-bottom:6px">${ic('filter')} Torneios ${off < 0 ? 'de ontem' : off ? 'de amanhã' : 'de hoje'}: toca nos que <b>a Betano não tem</b> para os esconder${hid ? ` · <b>${hid} escondido${hid > 1 ? 's' : ''}</b>` : ''}</div>
+    <div class="pills" style="flex-wrap:wrap;gap:6px">${TFK.map((k, i) => { const x = by[k]; return `<button class="pill ${HIDE[k] ? '' : 'on'}" style="${HIDE[k] ? 'opacity:.5;text-decoration:line-through' : ''}" onclick="tgEv(${i})">${x.m.t.toUpperCase()} · ${esc(x.m.ev)} <span class="muted">${x.n}</span></button>`; }).join('')}</div>
+    ${nq || CFG.showQ ? `<div class="small" style="margin-top:8px"><span class="muted">Qualificações${nq ? ` (${nq} jogos)` : ''}:</span> <b>${CFG.showQ ? 'a mostrar' : 'escondidas'}</b> · <a href="#" onclick="tgQ();return false" style="color:var(--or2)">${CFG.showQ ? 'esconder' : 'mostrar'}</a></div>` : ''}</div>`;
+}
 
 /* ---------- veredito ---------- */
 function verdict(m) {
@@ -122,9 +137,10 @@ function viewJogos() {
   let G = dayM(DAY);
   const pre = G.filter(m => m.s === 'pre');
   let h = `<div class="pills" style="margin-top:12px">${['Ontem', 'Hoje', 'Amanhã'].map((t, i) => `<button class="pill ${DAY === i - 1 ? 'on' : ''}" onclick="DAY=${i - 1};render()">${t}</button>`).join('')}<span style="width:8px"></span>${[['all', 'Todos'], ['atp', 'ATP'], ['wta', 'WTA']].map(([k, t]) => `<button class="pill ${TOUR === k ? 'on' : ''}" onclick="TOUR='${k}';render()">${t}</button>`).join('')}</div>`;
+  h += tourFilter(DAY);
   if (DAY >= 0 && pre.length) h += boletimPanel(DAY);
   else if (G.some(m => m.s === 'post')) h += pastPanel(DAY);
-  if (!G.length) return h + `<div class="gl small muted">${Object.keys(DB.m).length ? 'Não há jogos neste dia.' : 'Toca em ↻ para o Vi ir buscar os jogos.'}</div>`;
+  if (!G.length) return h + `<div class="gl small muted">${Object.keys(DB.m).length ? (dayAll(DAY).length ? 'Todos os jogos deste dia são de torneios que escondeste.' : 'Não há jogos neste dia.') : 'Toca em ↻ para o Vi ir buscar os jogos.'}</div>`;
   h += `<div class="row" style="margin-top:16px"><div class="pills" style="flex:1">${[['hora', 'Hora'], ['conf', 'Confiança'], ['tour', 'Torneio']].map(([k, t]) => `<button class="pill ${SORT === k ? 'on' : ''}" onclick="SORT='${k}';LS.set('sort','${k}');render()">${t}</button>`).join('')}</div><button class="btn sm" onclick="openHelp()">${ic('info')}</button></div>`;
   if (SORT === 'conf') G = G.map(m => ({ m, c: m.s === 'pre' ? predict(m).conf : PREDS[m.id] ? Math.max(PREDS[m.id].pA, 1 - PREDS[m.id].pA) : 0 })).sort((a, b) => b.c - a.c).map(x => x.m);
   if (SORT === 'tour') {
@@ -169,7 +185,7 @@ function boletimPanel(off) {
   const d = ymdAdd(today(), off), C = safeCands(d), auto = safeAuto(C), k = d;
   if (SS.k !== k) SS = { k, C, sel: new Set(C.filter((_, i) => auto.has(i)).map(legKey)), odd: {}, stake: Math.max(CFG.min, 1) };
   SS.C = C; SS.auto = new Set(C.filter((_, i) => auto.has(i)).map(legKey));
-  const pre = Object.values(DB.m).filter(m => m.ed === d && m.s === 'pre');
+  const pre = Object.values(DB.m).filter(m => m.ed === d && m.s === 'pre' && vis(m));
   const fav = pre.map(m => ({ m, P: predict(m) })).filter(x => x.P.conf >= 0.7).sort((a, b) => b.P.conf - a.P.conf).slice(0, 10);
   const val = pre.map(m => ({ m, P: predict(m) })).filter(x => x.P.value).sort((a, b) => b.P.value.ev - a.P.value.ev);
   let h = `<div class="gl hot"><div class="h3">${ic('target')} Boletim ${off ? 'de amanhã' : 'de hoje'}<span class="r">só jogos ${off ? 'de amanhã' : 'de hoje'}</span></div>
