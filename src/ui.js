@@ -82,7 +82,7 @@ function tourFilter(off) {
   TFK = Object.keys(by);
   const nq = A.filter(m => isQ(m)).length, hid = TFK.filter(k => HIDE[k]).length;
   return `<div class="gl" style="padding:10px 12px"><div class="small muted" style="margin-bottom:6px">${ic('filter')} Torneios ${off < 0 ? 'de ontem' : off ? 'de amanhã' : 'de hoje'}: toca nos que <b>a Betano não tem</b> para os esconder${hid ? ` · <b>${hid} escondido${hid > 1 ? 's' : ''}</b>` : ''}</div>
-    <div class="pills" style="flex-wrap:wrap;gap:6px">${TFK.map((k, i) => { const x = by[k]; return `<button class="pill ${HIDE[k] ? '' : 'on'}" style="${HIDE[k] ? 'opacity:.5;text-decoration:line-through' : ''}" onclick="tgEv(${i})">${x.m.t.toUpperCase()} · ${esc(x.m.ev)} <span class="muted">${x.n}</span></button>`; }).join('')}</div>
+    <div class="pills" style="flex-wrap:wrap;gap:6px">${TFK.map((k, i) => { const x = by[k]; return `<button class="pill pill-long ${HIDE[k] ? '' : 'on'}" style="${HIDE[k] ? 'opacity:.5;text-decoration:line-through' : ''}" onclick="tgEv(${i})">${x.m.t.toUpperCase()} · ${esc(x.m.ev)} <span class="muted">${x.n}</span></button>`; }).join('')}</div>
     ${nq || CFG.showQ ? `<div class="small" style="margin-top:8px"><span class="muted">Qualificações${nq ? ` (${nq} jogos)` : ''}:</span> <b>${CFG.showQ ? 'a mostrar' : 'escondidas'}</b> · <a href="#" onclick="tgQ();return false" style="color:var(--or2)">${CFG.showQ ? 'esconder' : 'mostrar'}</a></div>` : ''}</div>`;
 }
 
