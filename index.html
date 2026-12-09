@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,400;0,500;0,600;0,700;0,800;1,700;1,800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#120804;--txt:#fff6ee;--mut:#c9b2a2;--mut2:#8d7566;--or:#ff8a2a;--or2:#ffb15c;--or3:#e0560c;--ball:#d9ff3a;--pos:#5ee38a;--neg:#ff7a7a;--glass:rgba(255,255,255,.065);--edge:rgba(255,190,130,.16);--edge2:rgba(255,190,130,.28);
+:root{--bet-c:#d9620c;--bg:#120804;--txt:#fff6ee;--mut:#c9b2a2;--mut2:#8d7566;--or:#ff8a2a;--or2:#ffb15c;--or3:#e0560c;--ball:#d9ff3a;--pos:#5ee38a;--neg:#ff7a7a;--glass:rgba(255,255,255,.065);--edge:rgba(255,190,130,.16);--edge2:rgba(255,190,130,.28);
   --h:#60a5fa;--c:#ff8a2a;--g:#4ade80;}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0}
@@ -215,7 +215,7 @@ input.in,select.in{width:100%;border-radius:16px;background:rgba(0,0,0,.25);bord
      validado contra os resultados reais.
    Só vai à internet quando tocas em ↻. Tudo fica no telemóvel («vi_…»).
    ===================================================================== */
-const APP_VER = '1.3.3';
+const APP_VER = '1.3.4';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -821,6 +821,52 @@ function bossFeed() {
   } catch (e) { console.warn('bossFeed', e); }
 }
 
+/* ---------- 🎟️ Betano ↗ (igual em todos os Misters) ----------
+   Abre o jogo na Betano (endereço que o robô do Mister Pro guarda junto com as odds; só futebol das ligas dele)
+   ou, se não houver, a página da Betano; e copia o nome do jogo para colar na pesquisa da app.
+   Nunca aposta sozinho: quem confirma a aposta é sempre o Júlio. */
+const BET_PRO = 'https://raw.githubusercontent.com/juliomcm-tech/mister-pro/dados/pro.json';
+let BET_L = null;
+function betLoad(force) {
+  try { BET_L = JSON.parse(localStorage.getItem('betano_links_v1')); } catch (e) {}
+  if (!force && BET_L && Date.now() - BET_L.at < 2 * 3600e3) return;
+  if (typeof fetch !== 'function') return;
+  fetch(BET_PRO + '?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
+    if (!j) return;
+    BET_L = { at: Date.now(), j: (j.jogos || []).filter(x => x.bl).map(x => [x.casa, x.fora, x.t, x.bl]) };
+    try { localStorage.setItem('betano_links_v1', JSON.stringify(BET_L)); } catch (e) {}
+  }).catch(() => {});
+}
+const betTok = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/)
+  .filter(w => w.length >= 3 && !/^(fc|cf|sc|ac|cd|sad|club|clube|the|afc|ssc|calcio|futebol|football)$/.test(w));
+const betIgual = (a, b) => { const A = betTok(a), B = betTok(b); return A.some(w => B.some(x => x === w || (w.length >= 5 && x.length >= 5 && (x.startsWith(w) || w.startsWith(x))))); };
+function betUrl(casa, fora, t) {
+  const T = t ? new Date(t).getTime() : NaN;
+  const j = ((BET_L && BET_L.j) || []).find(x => (isNaN(T) || Math.abs(Date.parse(x[2]) - T) < 4 * 3600e3) && betIgual(x[0], casa) && betIgual(x[1], fora));
+  return j && /^https:\/\/www\.betano\.pt\//.test(j[3]) ? j[3] : null;
+}
+async function betCopy(txt) {
+  try { await navigator.clipboard.writeText(txt); return true; } catch (e) {}
+  try { const a = document.createElement('textarea'); a.value = txt; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); return true; } catch (e) { return false; }
+}
+function betAviso(m) { try { if (typeof toast === 'function') return toast(m); } catch (e) {} try { if (typeof showToast === 'function') return showToast(m); } catch (e) {} }
+async function betAbrir(casa, fora, t) {
+  const url = betUrl(casa, fora, t), q = [casa, fora].filter(Boolean).join(' ');
+  await betCopy(q);
+  betAviso(url ? `A abrir o jogo na Betano · «${q}» copiado` : `Copiei «${q}»: cola na pesquisa da Betano`);
+  window.open(url || 'https://www.betano.pt/', '_blank', 'noopener');
+}
+const betAttr = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* botão; t = hora do jogo (some depois do apito). «jogo» pode ser «Casa – Fora» num só texto */
+function betBtn(casa, fora, t, extra) {
+  if (t && new Date(t).getTime() < Date.now()) return '';
+  if (fora == null && /\s[–-]\s/.test(String(casa))) { const p = String(casa).split(/\s+[–-]\s+/); casa = p[0]; fora = p[1]; }
+  return `<button type="button" class="bet-btn" ${extra || ''} onclick="event.stopPropagation();betAbrir(${betAttr(JSON.stringify(casa || ''))},${betAttr(JSON.stringify(fora || ''))},${betAttr(JSON.stringify(t || ''))})">🎟️ <span><i>B</i>etano</span> ↗</button>`;
+}
+const BET_CSS = '.bet-btn{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;border-radius:999px;padding:6px 12px;min-height:34px;font:700 .82rem/1 inherit;font-family:inherit;cursor:pointer;background:#fff;color:var(--bet-c,#222);border:2px solid var(--bet-c,#222);box-shadow:0 2px 6px rgba(0,0,0,.18);white-space:nowrap}'
+  + '.bet-btn i{color:#ff7a00;font-style:italic;font-weight:900}.bet-btn:active{transform:scale(.97)}';
+(function () { try { if (!document.getElementById('betCss')) { const s = document.createElement('style'); s.id = 'betCss'; s.textContent = BET_CSS; document.head.appendChild(s); } } catch (e) {} betLoad(); })();
+
 /* bandeira do país (emoji Unicode) a partir do código olímpico que a ESPN/arquivo dão */
 const IOC2 = { ARG:'AR',AUS:'AU',AUT:'AT',BEL:'BE',BIH:'BA',BLR:'BY',BOL:'BO',BRA:'BR',BUL:'BG',CAN:'CA',CHI:'CL',CHN:'CN',COL:'CO',CRO:'HR',CYP:'CY',CZE:'CZ',DEN:'DK',ECU:'EC',EGY:'EG',ESP:'ES',EST:'EE',FIN:'FI',FRA:'FR',GBR:'GB',GEO:'GE',GER:'DE',GRE:'GR',HKG:'HK',HUN:'HU',IND:'IN',INA:'ID',IRL:'IE',ISR:'IL',ITA:'IT',JPN:'JP',KAZ:'KZ',KOR:'KR',LAT:'LV',LTU:'LT',LUX:'LU',MAR:'MA',MDA:'MD',MEX:'MX',MKD:'MK',MNE:'ME',MON:'MC',NED:'NL',NOR:'NO',NZL:'NZ',PAR:'PY',PER:'PE',PHI:'PH',POL:'PL',POR:'PT',PUR:'PR',ROU:'RO',RSA:'ZA',RUS:'RU',SLO:'SI',SRB:'RS',SUI:'CH',SVK:'SK',SWE:'SE',THA:'TH',TPE:'TW',TUN:'TN',TUR:'TR',UKR:'UA',URU:'UY',USA:'US',UZB:'UZ',VEN:'VE',VIE:'VN',ZIM:'ZW',DOM:'DO',CRC:'CR',QAT:'QA',UAE:'AE',KSA:'SA',SGP:'SG',MAS:'MY',PAK:'PK',SRI:'LK',ISL:'IS',AND:'AD',LIE:'LI',SMR:'SM',MLT:'MT',ALB:'AL',ARM:'AM',AZE:'AZ',KGZ:'KG',TJK:'TJ',JOR:'JO',LBN:'LB',NGR:'NG',KEN:'KE',CMR:'CM',CIV:'CI',SEN:'SN',BAR:'BB',JAM:'JM',BAH:'BS',GUA:'GT',ESA:'SV',PAN:'PA',HON:'HN' };
 const flag = ioc => { const c = IOC2[String(ioc || '').toUpperCase()] || (String(ioc || '').length === 2 ? String(ioc).toUpperCase() : null); return c ? String.fromCodePoint(...[...c].map(x => 0x1F1E6 + x.charCodeAt(0) - 65)) + ' ' : ''; };
@@ -1028,7 +1074,7 @@ function boletimPanel(off) {
   if (BT === 'seg') {
     if (!C.length) h += `<div class="small muted" style="margin-top:10px">Nenhuma seleção chega aos ${pct(SAFE_LEG)}.</div>`;
     else h += `<div class="small muted" style="margin:10px 0 2px">Seleções com ${pct(SAFE_LEG)}+, juntas enquanto o boletim passa dos ${pct(SAFE_SLIP)}. As odds em cinzento são só estimativa: para registar, mete a da Betano em cada uma.</div>` +
-      C.map((c, i) => { const key = legKey(c), od = SS.odd[key] != null ? SS.odd[key] : c.odd; return `<div class="leg"><input type="checkbox" ${SS.sel.has(key) ? 'checked' : ''} onchange="ssTog(${i},this.checked)"><div><div class="t">${esc(c.lb)}</div><div class="g">${dayLbl(c.m.d)} · ${hhmm(c.m.d)} · ${esc(mLabel(c.m))} · ${esc(mkName(c.mk))}</div><div class="p">Vi ${pct(c.p)}</div></div><input class="od${SS.odd[key] == null ? ' est' : ''}" inputmode="decimal" value="${ln(od)}" oninput="ssOdd(${i},this)"></div>`; }).join('') + `<div class="sum" id="ssSum"></div>`;
+      C.map((c, i) => { const key = legKey(c), od = SS.odd[key] != null ? SS.odd[key] : c.odd; return `<div class="leg"><input type="checkbox" ${SS.sel.has(key) ? 'checked' : ''} onchange="ssTog(${i},this.checked)"><div><div class="t">${esc(c.lb)}</div><div class="g">${dayLbl(c.m.d)} · ${hhmm(c.m.d)} · ${esc(mLabel(c.m))} · ${esc(mkName(c.mk))}</div><div class="p">Vi ${pct(c.p)}</div><div style="margin-top:5px">${betBtn(mLabel(c.m), null, c.m.d)}</div></div><input class="od${SS.odd[key] == null ? ' est' : ''}" inputmode="decimal" value="${ln(od)}" oninput="ssOdd(${i},this)"></div>`; }).join('') + `<div class="sum" id="ssSum"></div>`;
   } else if (BT === 'fav') {
     h += fav.length ? `<div class="small muted" style="margin:10px 0 2px">Os favoritos mais claros do Vi. Compara a <b>odd justa</b> com a da Betano: se a Betano pagar mais, há valor.</div>` + fav.map(({ m, P }) => `<div class="why" onclick="GT='ana';openMatch('${m.id}')"><span><b style="color:#fff">${esc(pName(m, P.fav))}</b><div class="small muted">vs ${esc(pName(m, P.fav === 'a' ? 'b' : 'a'))} · ${hhmm(m.d)} · ${esc(m.ev)}</div></span><b>${pct(P.conf)}<div class="small" style="color:var(--or2)">justa ${odd2(1 / P.conf)}</div></b></div>`).join('') : `<div class="small muted" style="margin-top:10px">Sem favoritos claros (70%+).</div>`;
   } else {
